@@ -75,7 +75,7 @@ let extra={}, people={}, ideas=[], votes={}, notes=[], unsubs=[];
 const draft={title:'',desc:'',text:'',date:'',photo:'',name:''};
 
 const roster=()=>{const r={};for(const n of BASE)r[slug(n)]=n;Object.assign(r,extra);
-  return Object.entries(r).map(([id,name])=>({id,name,nick:people[id]?.nick||'',photo:people[id]?.photo||''}))
+  return Object.entries(r).map(([id,name])=>({id,name,photo:people[id]?.photo||''}))
   .sort((a,b)=>a.name.localeCompare(b.name,'es'))};
 const person=id=>roster().find(p=>p.id===id)||{id,name:id,photo:''};
 const av=p=>p.photo?.startsWith('data:image/')?`<img class="av" src="${esc(p.photo)}" alt="${esc(p.name)}">`:`<div class="av">${esc(p.name[0]||'?')}</div>`;
@@ -85,14 +85,18 @@ const count=id=>Object.values(votes).filter(v=>v.includes(id)).length;
 const sorted=()=>[...ideas].sort((a,b)=>count(b.id)-count(a.id)||a.title.localeCompare(b.title,'es'));
 const alerta=()=>msg?`<p class="card" role="alert">${esc(msg)}</p>`:'';
 
+// Este móvil recuerda qué fichas ya han entrado para no volver a pedirles el código
+const known=()=>{try{return JSON.parse(localStorage.getItem('urss-known'))||[]}catch(e){return []}};
+const remember=(id,si)=>{try{localStorage.setItem('urss-known',JSON.stringify([...known().filter(x=>x!==id),...(si?[id]:[])]))}catch(e){}};
+
 const login=()=>{
   if(!pick)return `<h2>¿Quién eres?</h2><div class="grid">${roster().map(p=>`<button class="pick" data-pick="${p.id}">${av(p)}<b>${esc(p.name)}</b></button>`).join('')}</div>`;
   const p=person(pick);
   return `<form id="fl" class="card col ficha" style="margin-top:20px">${av(p)}<b>${esc(p.name)}</b>
-  <label for="pin" class="m">Tu PIN de 6 cifras (la primera vez, elígelo)</label>
+  <label for="pin" class="m">${known().includes(pick)?'Escribe tu PIN':'Tu PIN de 6 cifras (la primera vez, elígelo)'}</label>
   <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password" required>
-  <label for="code" class="m">Código del grupo (solo la primera vez)</label>
-  <input id="code" autocomplete="off" autocapitalize="none">
+  ${known().includes(pick)?'<input id="code" type="hidden">':`<label for="code" class="m">Código del grupo (solo la primera vez)</label>
+  <input id="code" autocomplete="off" autocapitalize="none">`}
   ${alerta()}<button class="p" ${busy?'disabled':''}>${busy?'Entrando…':'Entrar'}</button><button type="button" data-back>Volver</button></form>`;
 };
 
@@ -114,12 +118,11 @@ anecdotas:()=>`<h2>Apunta una anécdota</h2>
   ${n.photo?.startsWith('data:image/')?`<img class="pic" src="${esc(n.photo)}" alt="Foto de la anécdota">`:''}
   <button data-conv="${n.id}" style="margin-top:8px">🏆 Proponer como premio</button></div>`).join('')||'<p class="m">Todavía no hay anécdotas. Apunta la primera antes de que se olvide.</p>'),
 grupo:()=>`<h2>El grupo</h2><div class="grid">${roster().map(p=>`<div class="card ficha">${av(p)}<b>${esc(p.name)}</b>
-  ${p.id===me||me===ADMIN?`<input id="n-${p.id}" data-nick="${p.id}" maxlength="30" placeholder="Apodo" value="${esc(p.nick)}" aria-label="Apodo de ${esc(p.name)}" style="margin:8px 0">
-  <label class="f">📷 Cambiar foto<input type="file" accept="image/*" data-photo="${p.id}" hidden></label>`:`<div class="m">${esc(p.nick)}</div>`}</div>`).join('')}</div>`+
+  ${p.id===me||me===ADMIN?`<div><label class="f">📷 Cambiar foto<input type="file" accept="image/*" data-photo="${p.id}" hidden></label></div>`:''}</div>`).join('')}</div>`+
   (me===ADMIN?`<h2>Administración</h2><div class="card col"><label class="f">⬆️ Importar fotos iniciales (datos-iniciales.json)<input type="file" accept=".json" data-import hidden></label></div>
   <form id="fp" class="card row"><div class="g"><input id="name" data-d="name" maxlength="30" placeholder="Nueva persona" value="${esc(draft.name)}" required></div><button class="p">Añadir</button></form>`:''),
-top:()=>`<h2>Candidatos a la gala</h2><p class="m">Los 10 premios más votados pasan a las votaciones del año que viene.</p>`+
-  sorted().slice(0,10).map((i,n)=>`<div class="card row"><div class="av">${n+1}</div><div class="g"><b>${esc(i.title)}</b></div><span class="m">${count(i.id)} votos</span></div>`).join('')
+top:()=>`<h2>Candidatos a la gala</h2><p class="m">Los más votados, en orden. Cuántos entran en la gala se decidirá más adelante.</p>`+
+  (sorted().filter(i=>count(i.id)>0).map((i,n)=>`<div class="card row"><div class="av">${n+1}</div><div class="g"><b>${esc(i.title)}</b></div><span class="m">${count(i.id)} ${count(i.id)===1?'voto':'votos'}</span></div>`).join('')||'<p class="m">Todavía no hay votos.</p>')
 };
 
 function render(){
@@ -191,8 +194,9 @@ document.addEventListener('submit',async e=>{
     if(busy)return;
     const pin=$('pin').value, code=$('code').value.trim();
     busy=entrando=true;render();
-    try{await enter(pin,code);await session(auth.currentUser)}
-    catch(err){msg=typeof err==='string'?err:'No se ha podido entrar. Revisa la conexión.'}
+    const quien=pick;
+    try{await enter(pin,code);remember(quien,true);await session(auth.currentUser)}
+    catch(err){remember(quien,false);msg=typeof err==='string'?err:'No se ha podido entrar. Revisa la conexión.'}
     busy=entrando=false;render();
   }
   if(f==='fi'&&draft.title.trim()){
@@ -226,7 +230,6 @@ function shrink(file,size,square){return new Promise((ok,ko)=>{
 
 document.addEventListener('change',async e=>{
   const t=e.target, d=t.dataset;
-  if(d.nick){savePerson(d.nick,{nick:t.value.trim()});return}
   const f=t.files?.[0];if(!f)return;
   msg='';
   try{
