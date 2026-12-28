@@ -44,7 +44,7 @@ label.f{display:inline-block;cursor:pointer;color:var(--gold);font-size:.875rem}
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,deleteUser,signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import {getFirestore,collection,doc,getDoc,setDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {getFirestore,collection,doc,getDoc,setDoc,addDoc,updateDoc,deleteDoc,onSnapshot,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 
 // ▼▼▼ PEGA AQUÍ LA CONFIGURACIÓN DE TU PROYECTO DE FIREBASE ▼▼▼
 const firebaseConfig = {
@@ -55,7 +55,7 @@ const firebaseConfig = {
 };
 // ▲▲▲
 
-const MAX=5, ADMIN='ati', DOMINIO='@premios-urss.example.com';
+const ADMIN='ati', DOMINIO='@premios-urss.example.com';
 const BASE=['Alonso','Ati','Erice','Fer','Hector','Jose','Paula','Roa','Rocío','Sousa','Ta','Varo','Xurxo','Yolanda'];
 const slug=n=>n.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 
@@ -70,9 +70,9 @@ if(firebaseConfig.apiKey==='PEGA_AQUI'){
 }
 const app=initializeApp(firebaseConfig), auth=getAuth(app), db=getFirestore(app);
 
-let me='', tab='votar', pick='', msg='', busy=false, borrar='';
+let me='', tab='votar', pick='', msg='', busy=false, borrar='', editar='';
 let extra={}, people={}, ideas=[], votes={}, notes=[], unsubs=[];
-const draft={title:'',desc:'',text:'',date:'',photo:'',name:''};
+const draft={title:'',desc:'',text:'',date:'',photo:'',name:'',etitle:'',edesc:''};
 
 const roster=()=>{const r={};for(const n of BASE)r[slug(n)]=n;Object.assign(r,extra);
   return Object.entries(r).map(([id,name])=>({id,name,photo:people[id]?.photo||''}))
@@ -80,7 +80,6 @@ const roster=()=>{const r={};for(const n of BASE)r[slug(n)]=n;Object.assign(r,ex
 const person=id=>roster().find(p=>p.id===id)||{id,name:id,photo:''};
 const av=p=>p.photo?.startsWith('data:image/')?`<img class="av" src="${esc(p.photo)}" alt="${esc(p.name)}">`:`<div class="av">${esc(p.name[0]||'?')}</div>`;
 const mine=()=>votes[me]||[];
-const used=()=>ideas.filter(i=>mine().includes(i.id)).length;
 const count=id=>Object.values(votes).filter(v=>v.includes(id)).length;
 const sorted=()=>[...ideas].sort((a,b)=>count(b.id)-count(a.id)||a.title.localeCompare(b.title,'es'));
 const alerta=()=>msg?`<p class="card" role="alert">${esc(msg)}</p>`:'';
@@ -104,9 +103,13 @@ const views={
 votar:()=>`<h2>Sugiere un premio</h2>
   <form id="fi" class="card col"><input id="title" data-d="title" maxlength="60" placeholder="Nombre del premio" value="${esc(draft.title)}" required>
   <input id="desc" data-d="desc" maxlength="140" placeholder="Descripción (opcional)" value="${esc(draft.desc)}"><button class="p">Proponer</button></form>
-  <h2>Vota las mejores</h2><p class="m">Te quedan <b>${MAX-used()}</b> de ${MAX} votos. Toca otra vez para quitar un voto.</p>`+
-  (sorted().map(i=>{const on=mine().includes(i.id);return `<div class="card row"><div class="g"><b>${esc(i.title)}</b><div class="m">${esc(i.desc)}</div></div>
-  <button class="vote ${on?'on':''}" data-vote="${i.id}" aria-pressed="${on}" ${!on&&used()>=MAX?'disabled':''}>▲ ${count(i.id)}</button></div>`}).join('')||'<p class="m">Aún no hay propuestas. Estrena la lista.</p>'),
+  <h2>Vota las mejores</h2><p class="m">Vota todas las que quieras, un voto por premio. Toca otra vez para quitarlo.</p>`+
+  (sorted().map(i=>{const on=mine().includes(i.id);
+  if(editar===i.id)return `<form id="fe" class="card col"><input id="etitle" data-d="etitle" maxlength="60" aria-label="Nombre del premio" value="${esc(draft.etitle)}" required>
+  <input id="edesc" data-d="edesc" maxlength="140" aria-label="Descripción" placeholder="Descripción (opcional)" value="${esc(draft.edesc)}"><button class="p">Guardar cambios</button><button type="button" data-cancel>Cancelar</button></form>`;
+  return `<div class="card row"><div class="g"><b>${esc(i.title)}</b><div class="m">${esc(i.desc)}</div>
+  ${me===ADMIN?`<div style="margin-top:8px;display:flex;gap:8px"><button class="m" data-edit="${i.id}">✏️ Editar</button><button class="m" data-rm="${i.id}">${borrar===i.id?'¿Seguro?':'🗑️ Borrar'}</button></div>`:''}</div>
+  <button class="vote ${on?'on':''}" data-vote="${i.id}" aria-pressed="${on}">▲ ${count(i.id)}</button></div>`}).join('')||'<p class="m">Aún no hay propuestas. Estrena la lista.</p>'),
 anecdotas:()=>`<h2>Apunta una anécdota</h2>
   <form id="fa" class="card col"><textarea id="text" data-d="text" rows="3" maxlength="500" placeholder="¿Qué ha pasado?" aria-label="Anécdota" required>${esc(draft.text)}</textarea>
   <label for="date" class="m">¿Cuándo fue?</label><input id="date" type="date" data-d="date" max="${hoy()}" value="${esc(draft.date||hoy())}" required>
@@ -176,8 +179,11 @@ document.addEventListener('click',e=>{
   if('back' in d){pick=msg='';render()}
   if('out' in d){pick=msg='';signOut(auth)}
   if(d.tab){tab=d.tab;msg='';render()}
-  if(d.vote){const on=mine().includes(d.vote);if(!on&&used()>=MAX)return;
-    // Se descartan los votos a propuestas borradas para que no ocupen hueco
+  if(d.edit){const i=ideas.find(x=>x.id===d.edit);editar=i.id;draft.etitle=i.title;draft.edesc=i.desc;render();$('etitle').focus()}
+  if('cancel' in d){editar='';render()}
+  if(d.rm){if(borrar===d.rm){borrar='';deleteDoc(doc(db,'ideas',d.rm)).catch(fail)}else{borrar=d.rm;render()}}
+  if(d.vote){const on=mine().includes(d.vote);
+    // Se descartan de paso los votos a propuestas borradas
     const ids=mine().filter(i=>ideas.some(x=>x.id===i)&&i!==d.vote);if(!on)ids.push(d.vote);
     setDoc(doc(db,'votes',me),{ids}).catch(fail)}
   if('nofoto' in d){draft.photo='';render()}
@@ -203,6 +209,10 @@ document.addEventListener('submit',async e=>{
     const idea={title:draft.title.trim(),desc:draft.desc.trim()};   // sin autor: es anónima
     draft.title=draft.desc='';render();
     addDoc(collection(db,'ideas'),idea).catch(err=>{Object.assign(draft,idea);fail(err)});
+  }
+  if(f==='fe'&&draft.etitle.trim()){
+    const id=editar;editar='';render();
+    updateDoc(doc(db,'ideas',id),{title:draft.etitle.trim(),desc:draft.edesc.trim()}).catch(fail);
   }
   if(f==='fa'&&draft.text.trim()){
     const note={by:me,date:draft.date||hoy(),text:draft.text.trim(),photo:draft.photo};
